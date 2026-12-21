@@ -284,6 +284,25 @@ def _encode_unsigned_fill_value(
     return new_fill
 
 
+def _pop_to_attrs(
+    encoding: MutableMapping[Any, Any],
+    attrs: MutableMapping[Any, Any],
+    key: Hashable,
+    name: T_Name = None,
+) -> Any:
+    # GH6329: encoding can acquire _FillValue from an existing store (zarr
+    # append/region writes) while the variable still carries it in attrs.
+    # An identical value in attrs is not a conflict, so keep the attrs value.
+    if key in attrs and encoding.get(key) is not None:
+        try:
+            equal = duck_array_ops.allclose_or_equiv(attrs[key], encoding[key])
+        except Exception:
+            equal = False
+        if equal:
+            return encoding.pop(key)
+    return pop_to(encoding, attrs, key, name=name)
+
+
 class CFMaskCoder(VariableCoder):
     """Mask or unmask fill values according to CF conventions."""
 
@@ -329,7 +348,7 @@ class CFMaskCoder(VariableCoder):
                 encoding["_FillValue"] = dtype.type(fv)
             else:
                 encoding["_FillValue"] = fv
-            fill_value = pop_to(encoding, attrs, "_FillValue", name=name)
+            fill_value = _pop_to_attrs(encoding, attrs, "_FillValue", name=name)
 
         if mv_exists:
             # try to use _FillValue, if it exists to align both values
@@ -348,7 +367,7 @@ class CFMaskCoder(VariableCoder):
                     )
                 ),
             )
-            fill_value = pop_to(encoding, attrs, "missing_value", name=name)
+            fill_value = _pop_to_attrs(encoding, attrs, "missing_value", name=name)
 
         # apply fillna
         if fill_value is not None and not pd.isnull(fill_value):

@@ -863,6 +863,20 @@ class ZarrBase(CFEncodedBase):
             original2["lon"] = lon
             assert_identical(original2, actual)
 
+    def test_append_fill_value_in_attrs(self) -> None:
+        # GH6329: appending a variable that carries _FillValue in its
+        # attributes failed because the existing store also provides
+        # _FillValue through the variable's encoding.
+        ds = Dataset({"a": ("x", [3.0], {"_FillValue": np.nan})})
+        with self.create_zarr_target() as store_target:
+            ds.to_zarr(store_target, mode="w", **self.version_kwargs)
+            ds.to_zarr(store_target, append_dim="x", **self.version_kwargs)
+            actual = xr.open_dataset(
+                store_target, engine="zarr", **self.version_kwargs
+            ).load()
+            assert actual.sizes["x"] == 2
+            assert actual["a"].values.tolist() == [3.0, 3.0]
+
     @requires_dask
     def test_to_zarr_compute_false_roundtrip(self) -> None:
         from dask.delayed import Delayed

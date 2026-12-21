@@ -61,6 +61,11 @@ Deprecations
 
 Bug Fixes
 ~~~~~~~~~
+- Appending to a Zarr store (``append_dim`` or ``region`` writes) no longer
+  fails with ``ValueError: Key '_FillValue' already exists in attrs`` when the
+  variable carries ``_FillValue`` in its attributes and the existing store
+  provides the same value through its encoding (:issue:`6329`).
+  By `1915rising <https://github.com/1915rising>`_.
 - Fix rolling reductions raising ``ValueError: window not in valid range`` when
   numbagg is installed and the window is larger than the array; they now return
   NaN where the window is not filled, like the other backends
