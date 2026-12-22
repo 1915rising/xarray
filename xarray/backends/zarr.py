@@ -98,6 +98,126 @@ def _choose_default_mode(
     return mode
 
 
+def _iter_backing_zarr_arrays(data: Any) -> Iterable[Any]:
+    """Yield every zarr array backing a (possibly lazy) array, best effort.
+
+    Walks xarray's lazy indexing wrappers and, for dask arrays, the layers
+    of the task graph. Anything unrecognized is skipped: a missed array
+    keeps the previous behaviour, a found one can be protected by
+    ``_load_variables_backed_by_store``.
+    """
+    seen: set[int] = set()
+    stack: list[Any] = [data]
+    while stack:
+        obj = stack.pop()
+        if id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        if isinstance(obj, ZarrArrayWrapper):
+            yield obj.get_array()
+            continue
+        inner = getattr(obj, "array", None)
+        if inner is not None and inner is not obj:
+            stack.append(inner)
+            continue
+        graph = getattr(obj, "__dask_graph__", None)
+        if callable(graph):
+            try:
+                layers = graph().layers
+            except Exception:
+                layers = {}
+            for layer in layers.values():
+                mapping = getattr(layer, "mapping", None)
+                if mapping is not None:
+                    stack.extend(mapping.values())
+            continue
+        if isinstance(obj, (tuple, list)):
+            stack.extend(obj)
+
+
+def _zarr_store_location(store: Any) -> tuple[Any, str | None, str | None]:
+    """Describe a zarr store as (store object, local root, fsspec path).
+
+    Only the pieces that can be determined without opening the store are
+    filled in; the rest stay None and simply never match.
+    """
+    root: str | None = None
+    fs_path: str | None = None
+    raw_root = getattr(store, "root", None)
+    if raw_root is not None:
+        # zarr's LocalStore: root is a pathlib.Path (or str)
+        try:
+            root = os.path.normpath(os.fspath(raw_root))
+        except TypeError:
+            root = None
+    raw_path = getattr(store, "path", None)
+    if isinstance(raw_path, str) and getattr(store, "fs", None) is not None:
+        # zarr's FsspecStore: path is relative to the filesystem root
+        fs_path = raw_path.strip("/")
+    return store, root, fs_path
+
+
+def _target_store_locations(
+    store: Any, group: str | None
+) -> list[tuple[Any, str | None, str | None]]:
+    """Store locations a ``to_zarr`` target may refer to, best effort."""
+    if store is None:
+        return []
+    if isinstance(store, (str, os.PathLike)):
+        target = os.fspath(store)
+        if "://" in target and not target.startswith("file://"):
+            # an fsspec URL: compare against FsspecStore paths
+            from urllib.parse import urlparse
+
+            parsed = urlparse(target)
+            fs_path = (parsed.netloc + parsed.path).strip("/")
+            return [(None, None, fs_path)]
+        return [(None, os.path.normpath(os.path.abspath(target)), None)]
+    inner_store = getattr(store, "store", None)
+    if inner_store is not None and hasattr(store, "path"):
+        # a zarr Group: the store lives on the group object
+        return [_zarr_store_location(inner_store)]
+    fs = getattr(store, "fs", None)
+    fs_root = getattr(store, "root", None)
+    if fs is not None and isinstance(fs_root, str):
+        # an fsspec FSMap
+        return [(None, None, fs_root.strip("/"))]
+    return [_zarr_store_location(store)]
+
+
+def _load_variables_backed_by_store(
+    variables: Iterable[Variable], store: Any, group: str | None = None
+) -> None:
+    """Load variables that are lazily backed by the zarr store being opened.
+
+    Opening a store with mode="w" deletes its contents right away, before
+    any data is read, so a variable that lazily reads from that same store
+    would silently come back as fill values when it is written back
+    (GH10487). Loading such variables into memory first preserves them.
+    Variables backed by anything else are left lazy.
+    """
+    targets = _target_store_locations(store, group)
+    if not targets:
+        return
+    for var in variables:
+        for zarr_array in _iter_backing_zarr_arrays(var._data):
+            store_path = getattr(zarr_array, "store_path", None)
+            if store_path is None:
+                continue
+            source = _zarr_store_location(store_path.store)
+            for target in targets:
+                if (
+                    (target[0] is not None and source[0] is target[0])
+                    or (target[1] is not None and source[1] == target[1])
+                    or (target[2] is not None and source[2] == target[2])
+                ):
+                    var.load()
+                    break
+            else:
+                continue
+            break
+
+
 # need some special secret attributes to tell us the dimensions
 DIMENSION_KEY = "_ARRAY_DIMENSIONS"
 ZarrFormat = Literal[2, 3]

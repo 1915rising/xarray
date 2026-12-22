@@ -61,6 +61,10 @@ Deprecations
 
 Bug Fixes
 ~~~~~~~~~
+- Writing a dataset or datatree back to the zarr store it was lazily read
+  from with ``mode="w"`` no longer loses its data: opening the store would
+  delete its contents before the data was read, so variables backed by that
+  store are now loaded into memory first (:issue:`10487`).
 - Fix rolling reductions raising ``ValueError: window not in valid range`` when
   numbagg is installed and the window is larger than the array; they now return
   NaN where the window is not filled, like the other backends

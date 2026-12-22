@@ -639,6 +639,18 @@ def save_mfdataset(
         )
 
 
+def _choose_zarr_mode(mode, append_dim, region):
+    from xarray.backends.zarr import _choose_default_mode
+
+    return _choose_default_mode(mode=mode, append_dim=append_dim, region=region)
+
+
+def _load_variables_backed_by_store(variables, store, group=None):
+    from xarray.backends.zarr import _load_variables_backed_by_store as _load
+
+    _load(variables, store, group)
+
+
 def get_writable_zarr_store(
     store: ZarrStoreLike | None = None,
     *,
@@ -757,6 +769,12 @@ def to_zarr(
 
     if encoding is None:
         encoding = {}
+
+    if _choose_zarr_mode(mode, append_dim, region) == "w":
+        # Opening the store with mode="w" deletes its contents before any
+        # data is read, so variables lazily backed by that same store must
+        # be loaded into memory first or their data is lost (GH10487)
+        _load_variables_backed_by_store(dataset.variables.values(), store, group)
 
     zstore = get_writable_zarr_store(
         store,
@@ -949,6 +967,12 @@ def _datatree_to_zarr(
         raise ValueError(
             f"unexpected encoding group name(s) provided: {set(encoding) - set(dt.groups)}"
         )
+
+    if mode == "w":
+        # Same protection as Dataset.to_zarr (GH10487): opening the store
+        # deletes its contents, so load lazily backed variables first
+        for node in dt.subtree:
+            _load_variables_backed_by_store(node.variables.values(), store, group)
 
     root_store = get_writable_zarr_store(
         store,

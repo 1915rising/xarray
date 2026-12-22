@@ -1884,6 +1884,40 @@ class TestZarrDirectoryStore(ZarrBase):
         with create_tmp_file(suffix=".zarr") as tmp:
             yield tmp
 
+    def test_roundtrip_overwrite_same_store(self) -> None:
+        # GH10487: writing a lazily loaded dataset back to the store it was
+        # read from, with mode="w", must not lose its data
+        original = Dataset(
+            {
+                "col1": ("mydim", [1, 2, 3]),
+                "col2": ("mydim", ["aa", "be", "cefe"]),
+            }
+        )
+        with self.create_zarr_target() as store:
+            original.to_zarr(store, mode="w", **self.version_kwargs)
+            with xr.open_dataset(store, engine="zarr", **self.version_kwargs) as ds:
+                ds.to_zarr(store, mode="w", **self.version_kwargs)
+            with xr.open_dataset(store, engine="zarr", **self.version_kwargs) as actual:
+                assert_identical(original, actual)
+
+    @requires_dask
+    def test_roundtrip_overwrite_same_store_dask(self) -> None:
+        # GH10487, with the data held in a dask graph instead
+        original = Dataset(
+            {
+                "col1": ("mydim", [1, 2, 3]),
+                "col2": ("mydim", ["aa", "be", "cefe"]),
+            }
+        )
+        with self.create_zarr_target() as store:
+            original.to_zarr(store, mode="w", **self.version_kwargs)
+            with xr.open_dataset(
+                store, engine="zarr", chunks={}, **self.version_kwargs
+            ) as ds:
+                ds.to_zarr(store, mode="w", **self.version_kwargs)
+            with xr.open_dataset(store, engine="zarr", **self.version_kwargs) as actual:
+                assert_identical(original, actual)
+
 
 @requires_zarr
 class TestZarrWriteEmpty(TestZarrDirectoryStore):
