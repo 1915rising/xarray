@@ -1125,6 +1125,16 @@ class TestCombineDatasetsbyCoords:
         ):
             combine_by_coords([ds1, ds0])
 
+    def test_combine_by_coords_overlapping_coords(self) -> None:
+        # GH issue 7189: sharing a single coordinate value is an overlap too
+        ds0 = Dataset({"a": ("x", [0, 1]), "x": [0, 1]})
+        ds1 = Dataset({"a": ("x", [2, 3]), "x": [1, 2]})
+        with pytest.raises(
+            ValueError,
+            match=r"does not have unique global indexes along dimension x",
+        ):
+            combine_by_coords([ds0, ds1])
+
     def test_combine_by_coords_incomplete_hypercube(self):
         # test that this succeeds with default fill_value
         x1 = Dataset({"a": (("y", "x"), [[1]])}, coords={"y": [0], "x": [0]})

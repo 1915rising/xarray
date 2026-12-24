@@ -40,6 +40,11 @@ Deprecations
 
 Bug Fixes
 ~~~~~~~~~
+- :py:func:`combine_by_coords` now raises a ``ValueError`` when the combined
+  coordinate values overlap in a single value, e.g. ``[0, 1]`` and ``[1, 2]``,
+  instead of returning an object with duplicate index values
+  (:issue:`7189`).
+  By `1915rising <https://github.com/1915rising>`_.
 - Fix rolling reductions raising ``ValueError: window not in valid range`` when
   numbagg is installed and the window is larger than the array; they now return
   NaN where the window is not filled, like the other backends

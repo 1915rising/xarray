@@ -788,6 +788,11 @@ def _combine_single_variable_hypercube(
                 "Resulting object does not have monotonic"
                 f" global indexes along dimension {dim}"
             )
+        if not indexes.is_unique:
+            raise ValueError(
+                "Resulting object does not have unique"
+                f" global indexes along dimension {dim}"
+            )
 
     return concatenated
 
